@@ -35,4 +35,8 @@ uv run --locked python --version
 
 La opción `--no-bin` evita instalar un alias global de Python. En VS Code, abre la raíz del proyecto y selecciona el intérprete de `.venv` mediante **Python: Select Interpreter**. Usa `uv run` desde la terminal para seleccionar el intérprete del entorno incluso si el comando global `python` apunta a otra versión. `uv sync` instala el grupo de desarrollo, que declara Databricks Connect `~=18.2.0`. Los notebooks de producción usan `spark`, `dbutils` y servicios del runtime de Databricks. Para comprobar el código local sin un Workspace, usa los comandos de [pruebas](../CONTRIBUTING.md#pruebas-locales).
 
+## Configuración de VS Code
+
+Al abrir la raíz del repositorio en VS Code, [`.vscode/settings.json`](../.vscode/settings.json) proporciona una configuración común para leer y editar notebooks en archivos `.py`. La ventana interactiva de Jupyter reconoce `# COMMAND ----------`, el separador de bloques de código de Databricks, y marcadores habituales de Jupyter como `# %%`. La configuración es exclusiva del editor. El pipeline y la ejecución de notebooks en Databricks funcionan sin ella.
+
 Continúa con la [DEMO local](DEMO.md) o prepara un perfil y Workspace propios para [COMPLETA](CONFIGURATION.md).
