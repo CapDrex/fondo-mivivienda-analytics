@@ -1,60 +1,94 @@
 # Fondo MIVIVIENDA Analytics
 
-Pipeline Medallion en Databricks para integrar CSV de créditos hipotecarios y un maestro geográfico en un modelo dimensional auditable. Admite distintos delimitadores y permite seguir qué versión de cada archivo llegó a Bronze, Silver y Gold.
+Pipeline Medallion en Databricks que integra los CSV de colocaciones de créditos hipotecarios de Fondo MIVIVIENDA y el maestro geográfico UBIGEO en un modelo dimensional auditable.
 
-El proyecto ofrece dos recorridos. **DEMO** valida CSV sintéticos, calcula huellas y simula decisiones localmente sin credenciales. **COMPLETA** usa los ocho CSV de `data/raw/`, que incluyen los siete archivos de créditos de 2018 a 2024 y el catálogo UBIGEO. Silver usa el catálogo como referencia para homologar departamento, provincia y distrito mediante códigos UBIGEO. El Bundle ejecuta Medallion en un Workspace propio y permite sincronizar cambios posteriores desde Google Drive mediante OAuth. [Datos de entrada](data/README.md#completa)
+## Problema que aborda
+
+Los archivos históricos de créditos usan distintos delimitadores y la fuente carece de una clave de negocio estable por crédito. Al incorporar o corregir un archivo, se necesita identificar qué versión se publicó, mantener la trazabilidad y homologar la geografía de los registros.
+
+## Objetivo general
+
+Convertir los archivos de origen en datos aptos para análisis de créditos, con controles de integridad por SHA-256, trazabilidad por versión de archivo y actualización incremental del modelo dimensional.
+
+## Arquitectura y flujo Medallion
 
 ```mermaid
 flowchart LR
-    D["Google Drive"] --> M["Monitor"]
-    M --> V["Unity Catalog Volume"]
-    C["Carga inicial autorizada"] --> V
-    V --> B["Bronze · Auto Loader y consolidación"]
-    B --> S["Silver · snapshots validados"]
-    S -->|Delta CDF| G["Gold · hechos y dimensiones"]
+    H["CSV históricos del repositorio"] --> I["Volume de Unity Catalog · incoming"]
+    D["Google Drive"] --> M["Monitor de cambios"]
+    M --> I
+    I --> S["SETUP · validación y clasificación"]
+    S --> B["Bronze · Auto Loader y consolidación"]
+    B --> L["Silver · snapshots tipados y homologación UBIGEO"]
+    L -->|Delta CDF| G["Gold · hechos y dimensiones"]
 ```
 
-## Qué incluye
+SETUP valida cabeceras, delimitadores y huellas, y conserva respaldos para recuperar publicaciones. Bronze usa checkpoints por flujo. Silver reemplaza versiones completas de un archivo, y Gold aplica los cambios a partir de Delta Change Data Feed (CDF). El Job `monitor_drive` concilia lotes de cambios con el Job `medallion`. La auditoría registra las etapas y los retiros autorizados por ruta canónica y SHA-256. [Arquitectura](docs/ARCHITECTURE.md)
 
-- Clasificación de archivos CSV por cabecera y delimitador, con verificación SHA-256, respaldos y recuperación de publicaciones.
-- Ingesta incremental con Auto Loader, reemplazo de snapshots en Delta y propagación a Gold mediante Change Data Feed.
-- Auditoría por etapa y lote, conciliación de publicaciones y exclusión de versiones retiradas por ruta canónica y huella.
-- Orquestación con dos Lakeflow Jobs y Declarative Automation Bundles. El monitor se distribuye pausado y en modo `simular`.
+## Tecnologías
 
-## Tecnologías y requisitos
+Python 3.12, PySpark, Delta Lake, Unity Catalog, Databricks Auto Loader, Lakeflow Jobs, Databricks CLI, Declarative Automation Bundles y Google Drive con OAuth. El entorno local usa Git y `uv`.
 
-Python 3.12, PySpark, Delta Lake, Unity Catalog y Databricks CLI. La DEMO básica usa Python 3.12. Git, VS Code y `uv` facilitan el desarrollo. COMPLETA requiere un Workspace propio con Unity Catalog y cómputo compatible. OAuth de Drive se configura para el monitor, después de preparar la carga inicial. La validación de extremo a extremo en Free Edition sigue pendiente. [Límites de Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations)
+## Estructura del repositorio
 
-## Iniciar la DEMO
+| Ruta | Contenido |
+|---|---|
+| `notebooks/` | SETUP, ingesta Bronze/Silver, Gold, control de retiros y monitor de Drive. |
+| `databricks.yml`, `resources/` | Plantilla del Bundle y definiciones de los Jobs. |
+| `config/`, `scripts/`, `sql/` | Configuración de ejemplo, utilidades y DDL de control. |
+| `data/`, `tests/` | CSV históricos, manifiesto SHA-256, fixtures y pruebas automatizadas. |
+| `docs/` | Guías técnicas y evidencias de reproducibilidad. |
 
-Desde la raíz del clon, con Python 3.12 seleccionado en la terminal de VS Code:
+## Requisitos previos
 
-```powershell
-python -B scripts/demo_local.py
-```
+- **DEMO** requiere Python 3.12. Puedes usar `uv` para seleccionar el intérprete. [Instalación local](docs/INSTALLATION.md)
+- **COMPLETA** requiere `uv`, Databricks CLI, un Workspace con Unity Catalog y cómputo compatible, y acceso a un SQL Warehouse para el aprovisionamiento y las consultas. Para ensayar el monitor, usa una conexión OAuth de solo lectura a las carpetas de Drive autorizadas. Verifica los requisitos de la edición del Workspace. [Configuración](docs/CONFIGURATION.md) · [Límites de Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations)
 
-La salida muestra ocho CSV sintéticos y las decisiones de publicación inicial y repetida. Las guías de instalación y ejecución cubren el entorno bloqueado con `uv` y el recorrido COMPLETA.
+## Modalidades de reproducción
 
-## Guías
+- **DEMO local.** Usa la biblioteca estándar de Python para validar ocho CSV sintéticos, calcular sus huellas y simular decisiones de publicación. Desde la raíz, con Python 3.12, ejecuta `python -B scripts/demo_local.py`. [Guía DEMO](docs/DEMO.md)
+- **COMPLETA.** Despliega el Bundle y carga desde `data/raw/` los siete CSV de créditos de 2018 a 2024 y el catálogo UBIGEO. Los cambios posteriores se prueban con el monitor de Google Drive. [Guía de ejecución](docs/EXECUTION.md) · [Datos de entrada](data/README.md#completa)
+
+## Estado actual
+
+Se verificaron el despliegue, la ingesta histórica y los cuatro casos de uso en un Workspace de ensayo. El monitor se distribuye pausado y con `simular` como modo predeterminado. [Informe de reproducibilidad](docs/informe_reproducibilidad.md)
+
+## Primera ingesta histórica
+
+| Capa | Resultado comprobado |
+|---|---:|
+| Bronze consolidada | 83 122 filas físicas |
+| Silver de créditos | 76 936 registros válidos |
+| Gold, tabla de hechos | 76 936 créditos |
+
+Bronze conserva 6 186 filas vacías presentes en los CSV de origen. Silver las descarta antes de publicar. El maestro UBIGEO se carga por separado. [Inventario y huellas de entrada](data/README.md)
+
+## Casos de uso comprobados
+
+| Caso | Resultado observado |
+|---|---|
+| **1. Incorporación de un archivo** | Tres registros del CSV de prueba incorporados hasta Gold. |
+| **2. Modificación del mismo archivo** | Tres registros reemplazados sin duplicación. El cambio de tasa de `8.50` a `8.51` llegó a Gold. |
+| **3. Sondeo sin cambios** | Nueve archivos sin cambios, cero lotes y cero ejecuciones de Medallion. |
+| **4. Retiro de un archivo** | La ausencia en Drive quedó registrada. El retiro lógico posterior dio de baja tres registros de Bronze consolidada, Silver y Gold. Se conservaron los ocho archivos históricos. |
+
+## Documentación
 
 | Guía | Qué encontrarás |
 |---|---|
-| [DEMO local](docs/DEMO.md) | CSV sintéticos, validaciones compartidas y planificación sin Workspace. |
-| [Instalación](docs/INSTALLATION.md) | Herramientas, clonado, entorno Python y primer chequeo local. |
-| [Configuración](docs/CONFIGURATION.md) | Perfil, Unity Catalog, Volumes, OAuth y opciones de DEMO y COMPLETA. |
-| [Ejecución](docs/EXECUTION.md) | Validación, despliegue, primera ingesta histórica y ensayo del monitor en Drive. |
+| [Ejecución](docs/EXECUTION.md) | Validación, despliegue, carga histórica y ensayos de Drive. |
+| [Automatización con Codex](docs/CODEX_GUIDE.md) | Guía disponible con nueve prompts reutilizables para automatizar con Codex la preparación, la configuración, el despliegue, la ingesta, los casos de uso y la recuperación. |
+| [Instalación](docs/INSTALLATION.md) | Herramientas, Python y entorno local. |
+| [Configuración](docs/CONFIGURATION.md) | Perfil, catálogo, Volumes y OAuth. |
 | [Arquitectura](docs/ARCHITECTURE.md) | Flujo, contratos de datos y orquestación. |
-| [Decisiones técnicas](docs/DECISIONS.md) | Garantías de publicación, idempotencia y recuperación. |
-| [Operación](docs/OPERATIONS.md) | Auditoría, retiros y recuperación ante fallos. |
+| [Decisiones técnicas](docs/DECISIONS.md) | Integridad, idempotencia y recuperación. |
+| [Operación](docs/OPERATIONS.md) | Auditoría, retiros y diagnóstico. |
 | [Seguridad](docs/SECURITY.md) | Credenciales, permisos y responsabilidades. |
-| [Contribuir](CONTRIBUTING.md) | Pruebas locales y flujo de revisión. |
 
-La [guía de datos](data/README.md) documenta los archivos históricos, su procedencia y los fixtures de DEMO. El [informe de reproducibilidad](docs/informe_reproducibilidad.md) documenta las comprobaciones locales y el estado de la validación remota.
+## Licencia y contribución
 
-## Licencias
-
-El código y la documentación originales de Luis Andre Jiménez Castillo se distribuyen bajo [MIT](LICENSE).
-
-Los CSV históricos de créditos de 2018 a 2024 se atribuyen a Fondo MIVIVIENDA S.A., que los publica en el Portal Nacional de Datos Abiertos del Perú. [Créditos en el Portal Nacional de Datos Abiertos](https://www.datosabiertos.gob.pe/dataset/colocaciones-de-los-cr%C3%A9ditos-mivivienda)
+El código y la documentación originales de Luis Andre Jiménez Castillo se distribuyen bajo la licencia [MIT](LICENSE). Los CSV históricos de créditos se atribuyen a Fondo MIVIVIENDA S.A. y se publican en el Portal Nacional de Datos Abiertos del Perú. [Conjunto oficial](https://www.datosabiertos.gob.pe/dataset/colocaciones-de-los-cr%C3%A9ditos-mivivienda) · [Procedencia y licencias de los datos](data/README.md#procedencia-y-licencias)
 
 Databricks Connect se instala por separado y se distribuye bajo la licencia de Databricks. [Databricks Connect](https://pypi.org/project/databricks-connect/)
+
+Para preparar cambios y ejecutar las pruebas locales, consulta las [guías de contribución](CONTRIBUTING.md).
